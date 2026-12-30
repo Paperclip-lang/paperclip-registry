@@ -41,6 +41,7 @@ async function makeArchive(source, entries, manifestData) {
       if (paths.get(folded) !== name) throw new Error("case-insensitive path collision: " + name);
       return;
     }
+    if (paths.size >= 4096) throw new Error("package contains more than 4096 files");
     const padding = (block - data.length % block) % block;
     length += block + data.length + padding;
     if (length > limit) throw new Error("package is larger than 64 MiB");
@@ -78,7 +79,8 @@ export async function publish(source, root = dataRoot) {
   if (!Array.isArray(files) || files.some(entry => typeof entry !== "string")) {
     throw new Error("paperclip.json must contain a files allowlist");
   }
-  const archive = await makeArchive(source, files, data);
+  const normalized = Buffer.from(JSON.stringify(manifest));
+  const archive = await makeArchive(source, files, normalized);
   for (const entry of [main, ...Object.values(exported)]) {
     if (typeof entry !== "string" || !entry.startsWith("./") ||
         archive.paths.get(entry.slice(2).toLowerCase()) !== entry.slice(2) || !entry.endsWith(".paper")) {
@@ -89,7 +91,7 @@ export async function publish(source, root = dataRoot) {
   await mkdir(packageDir(root, name, ""), { recursive: true });
   const staging = await mkdtemp(join(root, ".publish-"));
   try {
-    await writeFile(join(staging, "paperclip.json"), data);
+    await writeFile(join(staging, "paperclip.json"), normalized);
     await writeFile(join(staging, "package.tar"), archive.data);
     try {
       await rename(staging, packageDir(root, name, version));

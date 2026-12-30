@@ -5,11 +5,11 @@ A Node.js 20+ registry for Paperclip packages. Package versions are immutable on
 ```sh
 npm ci
 npm test
-npm run publish:local -- ../network-fetch
+npm run seed:fetch
 HOST=0.0.0.0 PORT=4873 PAPERCLIP_DATA_DIR=./data npm start
 ```
 
-The example publishes `@network/fetch` from the [network-fetch repository](https://github.com/Paperclip-lang/network-fetch). Set the same `PAPERCLIP_DATA_DIR` for the server and publisher. The defaults are `127.0.0.1:4873` and `./data`. Put the service behind an HTTPS reverse proxy for public deployment. Publishing runs on the server as an operator command.
+The seed command uses Git to publish `@network/fetch@0.2.0` from a pinned revision of the [network-fetch repository](https://github.com/Paperclip-lang/network-fetch). Set the same `PAPERCLIP_DATA_DIR` for the server and publisher. The defaults are `127.0.0.1:4873` and `./data`. Put the service behind an HTTPS reverse proxy for public deployment. Publishing runs on the server as an operator command. To add another package, run `npm run publish:local -- /path/to/checkout`.
 
 ## API
 
