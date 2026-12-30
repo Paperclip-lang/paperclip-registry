@@ -71,13 +71,14 @@ test("backfills and refreshes the SQLite catalog with package search and release
   assert.equal((await fetch(base + uri + "?version=4.0.0")).status, 404);
   assert.equal((await fetch(base + "/v1/packages")).status, 404);
 
-  await add(name, "1.1.0", meta);
+  await assert.rejects(add(name, "1.1.0", meta), /must be greater than 2\.0\.0-beta\.1/);
+  await add(name, "2.0.0", meta);
   await Promise.all([get(uri), get("/search")]);
-  assert.match(await get(uri), /<code class="version">1\.1\.0<\/code>/);
+  assert.match(await get(uri), /<code class="version">2\.0\.0<\/code>/);
   const db = new DatabaseSync(join(root, "catalog.sqlite"), { readOnly: true });
   try {
     assert.equal(db.prepare("SELECT count(*) AS total FROM releases").get().total, 6);
-    assert.equal(db.prepare("SELECT version FROM releases WHERE name = ? AND latest = 1").get(name).version, "1.1.0");
+    assert.equal(db.prepare("SELECT version FROM releases WHERE name = ? AND latest = 1").get(name).version, "2.0.0");
   } finally {
     db.close();
   }

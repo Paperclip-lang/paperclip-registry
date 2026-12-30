@@ -39,6 +39,26 @@ Errors return a JSON `error` field. Invalid queries return 400 and a missing pac
 
 The publisher reads `paperclip.json` and its `files` allowlist, validates the public entry points and packs regular files as an uncompressed USTAR archive. Package paths use portable ASCII names. The manifest is always included.
 
+## Accounts and publishing
+
+Set `PAPERCLIP_ACCOUNT_ORIGIN=https://clip.paperlang.org` together with `PAPERCLIP_WEB_PORT` to enable accounts. Set `PAPERCLIP_TOTP_KEY` to a persistent 32-byte base64url secret generated once with `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`. Keep it outside source control and back it up separately from `accounts.sqlite` and the package data. For local browser testing, an explicit origin such as `http://localhost:4874` is supported. Run a single registry process. Account ceremonies are short-lived and stored in memory. Keep the web account routes uncached.
+
+To load the secret from a restricted file, set `PAPERCLIP_TOTP_KEY_FILE` to its absolute path. At `/account`, register with a username, display name and passkey. Registration does not collect email. Additional passkeys can be added from the account page. Optional TOTP requires an authenticator code after passkey sign-in. There is no email or TOTP recovery flow.
+
+Organization names use 5–63 lowercase ASCII letters, digits or hyphens and begin with a letter or digit. The owner can add and remove members by username or transfer ownership to a member. Owners and members can publish `@organization/package`. Owners can remove packages from the public registry. Removed versions cannot be republished. The server keeps their archives privately under `.removed` to prevent version reuse. Users must transfer or delete owned organizations before deleting their account.
+
+The public registration form cannot assign `@paper`, `@tools`, `@utils`, `@network`, `@admin`, `@official` or `@io`, or claim scopes containing existing releases. A registry operator can assign a namespace to an existing account from the server with `npm run org:assign -- network username`. Run it with the same account settings and data directory as the registry.
+
+Create a publishing token in the account page. A token is shown once, expires after 90 days and can be revoked independently. Supply it through the `PAPERCLIP_TOKEN` environment variable and run the publishing helper against a local package directory:
+
+```sh
+npm run publish:remote -- /path/to/checkout
+```
+
+Paperclip also supports `paperclip publish [directory]` with the same environment variables. Both clients default to `https://registry.paperlang.org`. They send the package to `POST /v1/publish` with `Authorization: Bearer <token>` and `Content-Type: application/x-tar`. Each update must have a SemVer precedence strictly higher than every previous version of that package, including prereleases and deleted releases. The API returns HTTP 409 for conflicting versions. The same rule applies to the trusted operator's `publish:local` command.
+
+If nginx proxies the publishing endpoint, set `client_max_body_size 64m` on each proxy hop and keep package download caches disabled for deletable packages.
+
 The optional `bin` field exposes global commands to Paperclip. A string names the command after the unscoped part of the package name. An object maps command names to a shared `./path` or to an object with `linux` and/or `win32` paths. Every declared target must be included in `files`. A package with `bin` can omit `main`. The archive marks command targets and executable source files as executable.
 
 ## License

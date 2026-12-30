@@ -10,11 +10,17 @@
   "scripts": {
     "start": "node src/server.mjs",
     "publish:local": "node src/publish.mjs",
+    "publish:remote": "node src/publish-remote.mjs",
+    "org:assign": "node src/assign-org.mjs",
     "seed:fetch": "node src/seed-fetch.mjs",
     "test": "node --test"
   },
   "dependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "markdown-it": "^15.3.0",
-    "semver": "^7.7.2"
+    "otplib": "^13.6.0",
+    "semver": "^7.7.2",
+    "tar-stream": "^3.3.0"
   }
 }

@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { dataRoot, metadata, releases, selectVersion, validName, validVersion } from "./catalog.mjs";
 import { withIndex } from "./index.mjs";
 import { catalogWeb } from "./web.mjs";
+import { AccountError, Accounts, accountSettings } from "./accounts.mjs";
+import { uploadPackage } from "./publications.mjs";
 
 function json(response, status, value) {
   const body = JSON.stringify(value);
@@ -13,14 +15,25 @@ function json(response, status, value) {
   response.end(body);
 }
 
-export function registry(root = dataRoot) {
+export function registry(root = dataRoot, accounts = null) {
+  let uploads = 0;
   return createServer(async (request, response) => {
     try {
+      const url = new URL(request.url, "http://localhost");
+      if (accounts && request.method === "POST" && url.pathname === "/v1/publish") {
+        response.setHeader("Cache-Control", "no-store");
+        if (uploads >= 2) throw new AccountError(429, "Too many uploads in progress");
+        uploads++;
+        try {
+          return json(response, 201, await uploadPackage(request, root, accounts));
+        } finally {
+          uploads--;
+        }
+      }
       if (request.method !== "GET") {
         response.setHeader("Allow", "GET");
         return json(response, 405, { error: "method not allowed" });
       }
-      const url = new URL(request.url, "http://localhost");
       const name = url.searchParams.get("name");
       if (url.pathname === "/v1/packages" && name === null) {
         return json(response, 200, { packages: await withIndex(root, index => index.list()) });
@@ -45,11 +58,13 @@ export function registry(root = dataRoot) {
       response.writeHead(200, {
         "Content-Type": "application/x-tar",
         "Content-Length": size,
-        "Cache-Control": "public, max-age=31536000, immutable",
+        "Cache-Control": accounts && name.startsWith("@") ? "no-store" : "public, max-age=31536000, immutable",
       });
       await pipeline(createReadStream(file), response);
     } catch (error) {
       if (response.headersSent || response.destroyed) response.destroy();
+      else if (error instanceof AccountError) json(response, error.status, { error: error.message });
+      else if (error.code === "ENOENT") json(response, 404, { error: "package or version not found" });
       else {
         console.error(error);
         json(response, 500, { error: "registry error" });
@@ -67,9 +82,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     throw new Error("PAPERCLIP_WEB_PORT must be an integer from 1 to 65535");
   }
   await withIndex(dataRoot, () => undefined);
-  const api = registry();
+  const settings = accountSettings();
+  if (settings && webPort === undefined) throw new Error("Accounts require PAPERCLIP_WEB_PORT");
+  const accounts = settings ? new Accounts(dataRoot, settings) : null;
+  const api = registry(dataRoot, accounts);
   if (webPort !== undefined) {
-    const web = catalogWeb();
+    const web = catalogWeb(dataRoot, accounts);
     web.listen(Number(webPort), webHost, () => console.log("Paperclip catalog listening at " + webHost + ":" + webPort));
   }
   api.listen(port, host, () => console.log("Paperclip registry listening at " + host + ":" + port));

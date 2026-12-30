@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import MarkdownIt from "markdown-it";
 import { dataRoot, selectVersion, validName, validVersion } from "./catalog.mjs";
 import { dependencyKinds, keywords, withIndex } from "./index.mjs";
+import { accountWeb } from "./account-web.mjs";
 
 const css = readFileSync(new URL("./web.css", import.meta.url));
 const markdown = new MarkdownIt({ html: false, linkify: true });
@@ -83,7 +84,7 @@ function searchForm(query = "") {
   </form>`;
 }
 
-function layout(title, main, query) {
+function layout(title, main, query, accounts) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escape(title)} · Paperclip</title><link rel="stylesheet" href="/catalog.css"></head>
@@ -91,7 +92,7 @@ function layout(title, main, query) {
 <header><div class="frame bar">
   <a class="brand" href="/">Paperclip<span>Registry</span></a>
   ${query === undefined ? "" : searchForm(query)}
-  <nav aria-label="Registry"><a href="/search">Packages</a><a href="https://paperlang.org/">Paper language ↗</a></nav>
+  <nav aria-label="Registry"><a href="/search">Packages</a>${accounts ? '<a href="/account">Account</a>' : ""}<a href="https://paperlang.org/">Paper language ↗</a></nav>
 </div></header>
 <main id="main">${main}</main>
 <footer><div class="frame"><a href="/">Paperclip Registry</a><a href="https://github.com/Paperclip-lang/paperclip">Paperclip CLI ↗</a></div></footer>
@@ -122,7 +123,7 @@ function cards(rows) {
   }).join("")}</ul>`;
 }
 
-function home(index) {
+function home(index, accounts) {
   const { rows } = index.search({ query: "", sort: "recent", page: 1, pageSize: 5 });
   return layout("Package registry", `<section class="hero"><div class="frame">
     <h1>Find Paper packages</h1>
@@ -131,10 +132,10 @@ function home(index) {
   </div></section><section class="frame section">
     <div class="section-title"><h2>Latest packages</h2><a href="/search?sort=recent">Browse all →</a></div>
     ${rows.length ? cards(rows) : '<p class="empty">No packages have been published yet.</p>'}
-  </section>`);
+  </section>`, undefined, accounts);
 }
 
-function search(index, url) {
+function search(index, url, accounts) {
   const query = (url.searchParams.get("q") ?? "").trim().slice(0, 160);
   const license = (url.searchParams.get("license") ?? "").slice(0, 160);
   const sort = url.searchParams.get("sort") ?? "";
@@ -167,7 +168,7 @@ function search(index, url) {
       <span>Page ${page} of ${last}</span>
       ${page < last ? `<a href="${pageLink(page + 1)}">Next →</a>` : ""}
     </nav>` : ""}
-  </section>`, query);
+  </section>`, query, accounts);
 }
 
 function dependencies(manifest, transitive = false) {
@@ -216,7 +217,7 @@ function dependencyMap(index, release, direct) {
   return branch(direct, new Set([release.name + "@" + release.version]), 1);
 }
 
-function detail(index, name, url) {
+function detail(index, name, url, accounts) {
   const selected = url.searchParams.get("version");
   if (!validName(name) || (selected !== null && !validVersion(selected))) return null;
   const release = index.release(name, selected);
@@ -277,7 +278,7 @@ function detail(index, name, url) {
       </nav>` : ""}
       <section class="collaborators"><h2>Collaborators</h2><ul class="people"></ul></section>
     </aside></div>
-  </div>`, "");
+  </div>`, "", accounts);
 }
 
 function send(response, status, type, body) {
@@ -290,25 +291,30 @@ function send(response, status, type, body) {
   response.end(body);
 }
 
-export function catalogWeb(root = dataRoot) {
+export function catalogWeb(root = dataRoot, accounts = null) {
+  const account = accounts && accountWeb(root, accounts);
   return createServer(async (request, response) => {
     const html = "text/html; charset=utf-8";
     const errorPage = (status, title) => send(response, status, html, layout(title,
-      `<section class="frame section"><h1>${title}</h1><p><a href="/search">Browse packages →</a></p></section>`, ""));
+      `<section class="frame section"><h1>${title}</h1><p><a href="/search">Browse packages →</a></p></section>`, "", accounts));
     try {
+      const url = new URL(request.url, "http://localhost");
+      if (account && (url.pathname.startsWith("/account/") ||
+          ["/account", "/account.js", "/account.css", "/passkeys.js"].includes(url.pathname))) {
+        return await account(request, response, url.pathname);
+      }
       if (request.method !== "GET") {
         response.setHeader("Allow", "GET");
         return errorPage(405, "Method not allowed");
       }
-      const url = new URL(request.url, "http://localhost");
       if (url.pathname === "/catalog.css") return send(response, 200, "text/css; charset=utf-8", css);
-      if (url.pathname === "/") return send(response, 200, html, await withIndex(root, home));
-      if (url.pathname === "/search") return send(response, 200, html, await withIndex(root, index => search(index, url)));
+      if (url.pathname === "/") return send(response, 200, html, await withIndex(root, index => home(index, accounts)));
+      if (url.pathname === "/search") return send(response, 200, html, await withIndex(root, index => search(index, url, accounts)));
       if (url.pathname.startsWith("/package/")) {
         let name;
         try { name = decodeURIComponent(url.pathname.slice("/package/".length)); }
         catch { return errorPage(400, "Invalid package name"); }
-        const body = await withIndex(root, index => detail(index, name, url));
+        const body = await withIndex(root, index => detail(index, name, url, accounts));
         if (body) return send(response, 200, html, body);
       }
       return errorPage(404, "Page not found");

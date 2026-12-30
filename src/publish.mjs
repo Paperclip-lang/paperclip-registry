@@ -1,14 +1,17 @@
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readdirSync, renameSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import semver from "semver";
 import { dataRoot, packageDir, validName, validVersion } from "./catalog.mjs";
 
 const block = 512;
-const limit = 64 * 1024 * 1024;
+export const archiveLimit = 64 * 1024 * 1024;
 const portableSegment = segment =>
   /^[a-zA-Z0-9_.-]+$/.test(segment) && !segment.endsWith(".") &&
   !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment);
-const safePath = path => path.length <= 100 && path.split("/").every(portableSegment);
+export const safePath = path => path.length <= 100 && path.split("/").every(portableSegment);
 
 function octal(header, offset, width, value) {
   const digits = value.toString(8).padStart(width - 1, "0");
@@ -78,7 +81,7 @@ async function makeArchive(source, entries, manifestData, targets) {
     if (paths.size >= 4096) throw new Error("package contains more than 4096 files");
     const padding = (block - data.length % block) % block;
     length += block + data.length + padding;
-    if (length > limit) throw new Error("package is larger than 64 MiB");
+    if (length > archiveLimit) throw new Error("package is larger than 64 MiB");
     paths.set(folded, name);
     chunks.push(header(name, data.length, executable), data, Buffer.alloc(padding));
   }
@@ -95,7 +98,7 @@ async function makeArchive(source, entries, manifestData, targets) {
       if (index + 1 !== components.length) continue;
       if (info.isDirectory()) {
         for (const child of (await readdir(current)).sort()) await visit(name + "/" + child);
-      } else if (info.isFile() && info.size <= limit) {
+      } else if (info.isFile() && info.size <= archiveLimit) {
         add(name, await readFile(current), targets.has(name) || (info.mode & 0o111) !== 0);
       }
       else throw new Error("unsupported package file: " + name);
@@ -107,7 +110,7 @@ async function makeArchive(source, entries, manifestData, targets) {
   return { data: Buffer.concat(chunks, length), paths };
 }
 
-export async function publish(source, root = dataRoot) {
+export async function pack(source) {
   const data = await readFile(join(source, "paperclip.json"));
   const manifest = JSON.parse(data);
   const { name, version, files, main, exports: exported = {}, bin } = manifest;
@@ -130,25 +133,81 @@ export async function publish(source, root = dataRoot) {
     if (archive.paths.get(entry.toLowerCase()) !== entry) throw new Error("bin entry point absent from package: " + entry);
   }
 
-  await mkdir(packageDir(root, name, ""), { recursive: true });
+  return { name, version, manifest: normalized, archive: archive.data };
+}
+
+export const removedDir = (root, name) => join(root, ".removed", encodeURIComponent(name));
+
+export class VersionConflict extends Error {}
+
+export function packageMutation(root, action) {
+  const filename = join(root, ".package-writes.sqlite");
+  // Serialize the version check and rename across HTTP requests and operator processes.
+  const db = new DatabaseSync(filename);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
+    try {
+      return action();
+    } finally {
+      db.exec("ROLLBACK");
+    }
+  } finally {
+    db.close();
+  }
+}
+
+function subdirectories(path) {
+  try {
+    return readdirSync(path, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name);
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
+function requireVersionIncrease(root, name, version) {
+  const current = subdirectories(packageDir(root, name, ""));
+  if (current.includes(version)) throw new VersionConflict(name + "@" + version + " already exists");
+  const removed = removedDir(root, name);
+  const archived = subdirectories(removed).flatMap(entry => subdirectories(join(removed, entry)));
+  if (archived.includes(version)) throw new VersionConflict(name + "@" + version + " was previously published");
+  const highest = [...current, ...archived].filter(validVersion).sort(semver.rcompare)[0];
+  if (highest && !semver.gt(version, highest)) {
+    throw new VersionConflict(name + "@" + version + " must be greater than " + highest);
+  }
+}
+
+export async function storePackage({ name, version, manifest, archive }, root, authorize, publisher) {
   const staging = await mkdtemp(join(root, ".publish-"));
   try {
-    await writeFile(join(staging, "paperclip.json"), normalized);
-    await writeFile(join(staging, "package.tar"), archive.data);
+    await writeFile(join(staging, "paperclip.json"), manifest);
+    await writeFile(join(staging, "package.tar"), archive);
+    if (publisher) await writeFile(join(staging, ".publisher"), publisher);
     const destination = packageDir(root, name, version);
     try {
-      await rename(staging, destination);
+      packageMutation(root, () => {
+        authorize?.();
+        requireVersionIncrease(root, name, version);
+        mkdirSync(packageDir(root, name, ""), { recursive: true });
+        renameSync(staging, destination);
+      });
     } catch (error) {
       if (["EEXIST", "ENOTEMPTY"].includes(error.code) ||
           (error.code === "EPERM" && await lstat(destination).then(info => info.isDirectory(), () => false))) {
-        throw new Error(name + "@" + version + " already exists");
+        throw new VersionConflict(name + "@" + version + " already exists");
       }
       throw error;
     }
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
-  return { name, version, size: archive.data.length };
+  return { name, version, size: archive.length };
+}
+
+export async function publish(source, root = dataRoot) {
+  const packageData = await pack(source);
+  await mkdir(root, { recursive: true });
+  return storePackage(packageData, root);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

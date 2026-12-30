@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account · Paperclip</title>
+  <link rel="stylesheet" href="/catalog.css">
+  <link rel="stylesheet" href="/account.css">
+  <script src="/passkeys.js" defer></script>
+  <script src="/account.js" defer></script>
+</head>
+<body>
+  <header><div class="frame bar">
+    <a class="brand" href="/">Paperclip<span>Registry</span></a>
+    <nav aria-label="Registry"><a href="/search">Packages</a><a href="/account" aria-current="page">Account</a></nav>
+  </div></header>
+  <main class="frame section account" id="main">
+    <h1>Account</h1>
+    <p id="status" role="status" aria-live="polite"></p>
+    <noscript><p>Enable JavaScript to sign in with a passkey.</p></noscript>
+    <div id="signed-out" hidden>
+      <section>
+        <h2>Sign in</h2>
+        <button id="login" type="button">Sign in with a passkey</button>
+        <form id="login-code" hidden>
+          <label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button>Verify code</button>
+        </form>
+      </section>
+      <section>
+        <h2>Create an account</h2>
+        <form id="register">
+          <label>Username<input name="username" autocomplete="username" pattern="[a-z0-9][a-z0-9\-]{2,39}" maxlength="40" required></label>
+          <label>Display name<input name="name" autocomplete="name" maxlength="80" required></label>
+          <button>Create account with a passkey</button>
+        </form>
+      </section>
+    </div>
+    <div id="signed-in" hidden>
+      <section>
+        <h2>Profile</h2>
+        <p id="username"></p>
+        <form id="profile">
+          <label>Display name<input name="name" autocomplete="name" maxlength="80" required></label>
+          <button>Save name</button>
+        </form>
+        <button id="logout" type="button" class="secondary">Sign out</button>
+      </section>
+      <section>
+        <h2>Security</h2>
+        <button id="add-passkey" type="button" class="secondary">Add a backup passkey</button>
+        <p id="totp-status"></p>
+        <button id="start-totp" type="button">Set up authenticator</button>
+        <form id="enable-totp" hidden>
+          <p>Enter this setup key in your authenticator app, then enter its six-digit code.</p>
+          <label>Setup key<input name="secret" readonly></label>
+          <a id="open-authenticator">Open in authenticator</a>
+          <label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button>Enable TOTP</button>
+        </form>
+        <form id="disable-totp" hidden>
+          <label>Authenticator code<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+          <button class="secondary">Disable TOTP</button>
+        </form>
+      </section>
+      <section>
+        <h2>Publishing tokens</h2>
+        <p>Tokens can publish packages to your organizations and expire after 90 days.</p>
+        <form id="create-token">
+          <label>Token label<input name="label" maxlength="80" required></label>
+          <button>Create token</button>
+        </form>
+        <label id="issued-token" hidden>Copy this token now. It is shown once.<input readonly spellcheck="false"></label>
+        <ul id="tokens" class="entries"></ul>
+      </section>
+      <section>
+        <h2>Organizations</h2>
+        <form id="create-org">
+          <label>Organization name<input name="name" pattern="[a-z0-9][a-z0-9\-]{4,62}" maxlength="63" required></label>
+          <button>Create organization</button>
+        </form>
+        <ul id="organizations" class="entries"></ul>
+      </section>
+      <section>
+        <h2>Published packages</h2>
+        <ul id="packages" class="entries"></ul>
+      </section>
+      <section>
+        <h2>Delete account</h2>
+        <p>Deleting your account revokes its passkeys and tokens. Transfer or delete organizations you own first.</p>
+        <form id="delete-account">
+          <label>Confirm your username<input name="confirm" autocomplete="off" required></label>
+          <button class="danger">Delete account</button>
+        </form>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
