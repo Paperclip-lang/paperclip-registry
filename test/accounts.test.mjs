@@ -159,4 +159,48 @@ test("website account permissions, token publication and immutable deletion", as
   assert.equal((await post(developer, "organizations/delete", { name: org })).status, 200);
   assert.equal((await post(developer, "delete", { confirm: "developer" })).status, 200);
   assert.equal((await upload(second.token, archive)).status, 401);
+  assert.equal((await post(stranger, "organizations", { name: org })).status, 409);
+
+  await writeManifest("paperclip");
+  await publish(source, root);
+  await writeManifest("paperclip", "1.0.1");
+  const legacy = (await pack(source)).archive;
+  assert.equal((await upload(outsiderToken.token, legacy)).status, 403);
+  assert.equal((await post(stranger, "packages/delete", { name: "paperclip" })).status, 403);
+  await publish(source, root);
+
+  const contenders = [member("first-owner"), member("second-owner")];
+  const publishingTokens = await Promise.all(contenders.map(async actor => (await tokenFor(actor, "local")).token));
+  const personal = "personal-example";
+  await writeManifest(personal);
+  const initial = (await pack(source)).archive;
+  const claimed = await Promise.all(publishingTokens.map(token => upload(token, initial)));
+  assert.deepEqual(claimed.map(response => response.status).sort(), [201, 403]);
+  const winner = claimed.findIndex(response => response.status === 201);
+  const other = 1 - winner;
+  const ownerName = ["first-owner", "second-owner"][winner];
+  assert.deepEqual((await state(contenders[winner])).packages,
+    [{ name: personal, versions: ["1.0.0"], canDelete: true }]);
+  assert.deepEqual((await state(contenders[other])).packages, []);
+  const personalDownload = await fetch(endpoint + "/v1/download?name=" + personal + "&version=1.0.0");
+  assert.equal(personalDownload.headers.get("cache-control"), "no-store");
+  await personalDownload.arrayBuffer();
+  await writeManifest(personal, "1.0.1");
+  const update = (await pack(source)).archive;
+  assert.equal((await upload(publishingTokens[other], update)).status, 403);
+  await assert.rejects(publish(source, root), /Only the package owner/);
+  assert.equal((await upload(publishingTokens[winner], update)).status, 201);
+  assert.equal((await post(contenders[other], "packages/delete", { name: personal })).status, 403);
+  assert.equal((await post(contenders[winner], "packages/delete", { name: personal })).status, 200);
+  assert.equal((await fetch(endpoint + "/v1/download?name=" + personal + "&version=1.0.1")).status, 404);
+  await writeManifest(personal, "1.0.2");
+  const replacement = (await pack(source)).archive;
+  assert.equal((await upload(publishingTokens[other], replacement)).status, 403);
+  assert.equal((await upload(publishingTokens[winner], replacement)).status, 201);
+  assert.equal((await post(contenders[winner], "delete", { confirm: ownerName })).status, 200);
+  const replacementAccount = member(ownerName);
+  const replacementToken = (await tokenFor(replacementAccount, "replacement")).token;
+  await writeManifest(personal, "1.0.3");
+  assert.equal((await upload(replacementToken, (await pack(source)).archive)).status, 403);
+  assert.equal((await post(replacementAccount, "packages/delete", { name: personal })).status, 403);
 });

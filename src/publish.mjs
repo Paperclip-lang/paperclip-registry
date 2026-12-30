@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, renameSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -139,6 +139,7 @@ export async function pack(source) {
 export const removedDir = (root, name) => join(root, ".removed", encodeURIComponent(name));
 
 export class VersionConflict extends Error {}
+export class OwnershipConflict extends Error {}
 
 export function packageMutation(root, action) {
   const filename = join(root, ".package-writes.sqlite");
@@ -165,13 +166,46 @@ function subdirectories(path) {
   }
 }
 
-function requireVersionIncrease(root, name, version) {
-  const current = subdirectories(packageDir(root, name, ""));
-  if (current.includes(version)) throw new VersionConflict(name + "@" + version + " already exists");
+function publicationHistory(root, name) {
+  const live = packageDir(root, name, "");
   const removed = removedDir(root, name);
-  const archived = subdirectories(removed).flatMap(entry => subdirectories(join(removed, entry)));
+  return {
+    live,
+    current: subdirectories(live).filter(validVersion).map(version => ({ version, directory: join(live, version) })),
+    archived: subdirectories(removed).flatMap(entry => {
+      const directory = join(removed, entry);
+      return subdirectories(directory).filter(validVersion).map(version => ({ version, directory: join(directory, version) }));
+    }),
+  };
+}
+
+function firstOwner({ current, archived }) {
+  // The first release records its publisher in the same atomic rename as its archive.
+  // A legacy operator release has no publisher marker.
+  const history = [...current, ...archived];
+  if (!history.length) return undefined;
+  const first = history.reduce((earliest, entry) =>
+    semver.lt(entry.version, earliest.version) ? entry : earliest);
+  try {
+    const publisher = readFileSync(join(first.directory, ".publisher"), "utf8");
+    // Account IDs are random and never reused, including when a username is registered again.
+    return /^[A-Za-z0-9_-]{43}$/.test(publisher) ? publisher : null;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function personalPackageOwner(root, name) {
+  return firstOwner(publicationHistory(root, name));
+}
+
+function requireVersionIncrease(history, name, version) {
+  const current = history.current.map(entry => entry.version);
+  if (current.includes(version)) throw new VersionConflict(name + "@" + version + " already exists");
+  const archived = history.archived.map(entry => entry.version);
   if (archived.includes(version)) throw new VersionConflict(name + "@" + version + " was previously published");
-  const highest = [...current, ...archived].filter(validVersion).sort(semver.rcompare)[0];
+  const highest = [...current, ...archived].sort(semver.rcompare)[0];
   if (highest && !semver.gt(version, highest)) {
     throw new VersionConflict(name + "@" + version + " must be greater than " + highest);
   }
@@ -187,8 +221,14 @@ export async function storePackage({ name, version, manifest, archive }, root, a
     try {
       packageMutation(root, () => {
         authorize?.();
-        requireVersionIncrease(root, name, version);
-        mkdirSync(packageDir(root, name, ""), { recursive: true });
+        const history = publicationHistory(root, name);
+        if (!name.startsWith("@")) {
+          const owner = firstOwner(history);
+          if (owner === null && publisher) throw new OwnershipConflict("This package is managed by the registry operator");
+          if (owner && owner !== publisher) throw new OwnershipConflict("Only the package owner can publish updates");
+        }
+        requireVersionIncrease(history, name, version);
+        mkdirSync(history.live, { recursive: true });
         renameSync(staging, destination);
       });
     } catch (error) {

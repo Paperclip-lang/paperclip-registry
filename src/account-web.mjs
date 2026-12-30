@@ -291,7 +291,7 @@ export function accountWeb(root, accounts) {
         if (reservedScopes.has(input.name)) throw new AccountError(403, "This organization name is reserved");
         if (!validOrg(input.name)) throw new AccountError(400, "Use 5–63 lowercase letters, digits or hyphens, beginning with a letter or digit");
         packageMutation(root, () => accounts.createOrg(input.name, user.id, () => {
-          if (namespaceHasPackages(root, input.name)) throw new AccountError(409, "This namespace already contains packages");
+          if (namespaceHasPackages(root, input.name, true)) throw new AccountError(409, "This namespace already contains published package names");
         }));
         return;
       }

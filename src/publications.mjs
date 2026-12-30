@@ -6,14 +6,18 @@ import { pipeline } from "node:stream/promises";
 import { extract } from "tar-stream";
 import { AccountError, randomId } from "./accounts.mjs";
 import { packageDir, packageNames, releases, validName } from "./catalog.mjs";
-import { VersionConflict, archiveLimit, pack, packageMutation, removedDir, safePath, storePackage } from "./publish.mjs";
+import {
+  OwnershipConflict, VersionConflict, archiveLimit, pack, packageMutation,
+  personalPackageOwner, removedDir, safePath, storePackage,
+} from "./publish.mjs";
 
 export const scopeOf = name => validName(name) && name.startsWith("@") ? name.slice(1, name.indexOf("/")) : null;
 
-export function namespaceHasPackages(root, scope) {
+export function namespaceHasPackages(root, scope, includeRemoved = false) {
   const prefix = encodeURIComponent("@" + scope + "/");
-  return readdirSync(root, { withFileTypes: true })
+  const contains = path => existsSync(path) && readdirSync(path, { withFileTypes: true })
     .some(entry => entry.isDirectory() && entry.name.startsWith(prefix));
+  return contains(root) || (includeRemoved && contains(join(root, ".removed")));
 }
 
 export async function uploadPackage(request, root, accounts) {
@@ -44,13 +48,14 @@ export async function uploadPackage(request, root, accounts) {
     const scope = scopeOf(packaged.name);
     function authorize() {
       if (accounts.tokenUser(match[1]) !== actor) throw new AccountError(401, "Publishing token was revoked");
-      if (!scope || !accounts.canPublish(scope, actor)) {
+      if (scope && !accounts.canPublish(scope, actor)) {
         throw new AccountError(403, "Publish to an organization that you own or belong to");
       }
     }
     authorize();
     return await storePackage(packaged, root, authorize, actor);
   } catch (error) {
+    if (error instanceof OwnershipConflict) throw new AccountError(403, error.message);
     if (error instanceof VersionConflict) throw new AccountError(409, error.message);
     throw error;
   } finally {
@@ -91,8 +96,8 @@ export async function publishedPackages(root, accounts, user) {
   const list = [];
   for (const name of await packageNames(root)) {
     const scope = scopeOf(name);
-    if (!scope) continue;
-    const owner = accounts.organization(scope)?.owner === user;
+    const owner = scope ? accounts.organization(scope)?.owner === user : personalPackageOwner(root, name) === user;
+    if (!scope && !owner) continue;
     const versions = [];
     for (const version of await releases(root, name)) {
       if (owner || await readFile(join(packageDir(root, name, version), ".publisher"), "utf8")
@@ -107,9 +112,11 @@ export async function publishedPackages(root, accounts, user) {
 
 export function removePackage(root, accounts, user, name) {
   return packageMutation(root, () => {
+    if (!validName(name)) throw new AccountError(400, "Invalid package name");
     const scope = scopeOf(name);
-    if (!scope || accounts.organization(scope)?.owner !== user) {
-      throw new AccountError(403, "Only the organization owner can delete a package");
+    const owner = scope ? accounts.organization(scope)?.owner : personalPackageOwner(root, name);
+    if (owner !== user) {
+      throw new AccountError(403, scope ? "Only the organization owner can delete the package" : "Only the package owner can delete the package");
     }
     const source = packageDir(root, name, "");
     if (!existsSync(source)) throw new AccountError(404, "Package not found");

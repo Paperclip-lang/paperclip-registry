@@ -1,9 +1,9 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
-import { dataRoot, metadata, releases, selectVersion, validName, validVersion } from "./catalog.mjs";
+import { dataRoot, metadata, packageDir, releases, selectVersion, validName, validVersion } from "./catalog.mjs";
 import { withIndex } from "./index.mjs";
 import { catalogWeb } from "./web.mjs";
 import { AccountError, Accounts, accountSettings } from "./accounts.mjs";
@@ -55,10 +55,11 @@ export function registry(root = dataRoot, accounts = null) {
       if (url.pathname === "/v1/packages") {
         return json(response, 200, { name, version, manifest, archiveSize: size });
       }
+      const deletable = accounts && (name.startsWith("@") || existsSync(join(packageDir(root, name, version), ".publisher")));
       response.writeHead(200, {
         "Content-Type": "application/x-tar",
         "Content-Length": size,
-        "Cache-Control": accounts && name.startsWith("@") ? "no-store" : "public, max-age=31536000, immutable",
+        "Cache-Control": deletable ? "no-store" : "public, max-age=31536000, immutable",
       });
       await pipeline(createReadStream(file), response);
     } catch (error) {
