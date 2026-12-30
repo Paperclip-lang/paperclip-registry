@@ -40,3 +40,7 @@ Errors return a JSON `error` field. Invalid queries return 400 and a missing pac
 The publisher reads `paperclip.json` and its `files` allowlist, validates the public entry points and packs regular files as an uncompressed USTAR archive. Package paths use portable ASCII names. The manifest is always included.
 
 The optional `bin` field exposes global commands to Paperclip. A string names the command after the unscoped part of the package name. An object maps command names to a shared `./path` or to an object with `linux` and/or `win32` paths. Every declared target must be included in `files`. A package with `bin` can omit `main`. The archive marks command targets and executable source files as executable.
+
+## License
+
+The Paperclip registry is licensed under the [Apache License 2.0](LICENSE). Its dependencies retain their respective licenses.
