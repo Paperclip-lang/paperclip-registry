@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -57,4 +57,32 @@ test("publishes immutable scoped packages, resolves ranges, and streams USTAR", 
   assert.equal(archive.subarray(0, 14).toString(), "paperclip.json");
   assert.equal(archive.subarray(257, 262).toString(), "ustar");
   assert.ok(archive.includes(Buffer.from("src/fetch.paper")));
+});
+
+test("publishes bin-only packages and gives declared commands executable TAR modes", async t => {
+  const temp = await mkdtemp(join(tmpdir(), "paperclip-bin-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const source = join(temp, "package");
+  const data = join(temp, "data");
+  await mkdir(join(source, "bin"), { recursive: true });
+  await writeFile(join(source, "bin", "tool"), "abc");
+  await writeFile(join(source, "bin", "tool.exe"), "def");
+  const manifest = { manifestVersion: 1, name: "@example/tool", version: "1.0.0", files: ["bin"] };
+  const publishBin = async bin => {
+    await writeFile(join(source, "paperclip.json"), JSON.stringify({ ...manifest, bin }));
+    return publish(source, data);
+  };
+  await assert.rejects(publishBin({ "../tool": "./bin/tool" }), /invalid bin command/);
+  await assert.rejects(publishBin({ tool: { darwin: "./bin/tool" } }), /unsupported bin platform/);
+  await assert.rejects(publishBin({ tool: { win32: "./bin/tool" } }), /Windows bin entry point/);
+  await assert.rejects(publishBin({ tool: "./bin/../tool" }), /invalid bin entry point/);
+  await assert.rejects(publishBin("./bin/missing"), /bin entry point absent/);
+  await publishBin({ tool: { linux: "./bin/tool", win32: "./bin/tool.exe" } });
+  const archive = await readFile(join(data, encodeURIComponent(manifest.name), manifest.version, "package.tar"));
+  for (const [offset, name] of [[1024, "bin/tool"], [2048, "bin/tool.exe"]]) {
+    assert.equal(archive.toString("ascii", offset, offset + name.length + 1), name + "\0");
+    assert.equal(parseInt(archive.toString("ascii", offset + 100, offset + 107), 8), 0o755);
+  }
+  manifest.version = "1.0.1";
+  await publishBin("./bin/tool");
 });

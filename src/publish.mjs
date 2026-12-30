@@ -5,9 +5,10 @@ import { dataRoot, packageDir, validName, validVersion } from "./catalog.mjs";
 
 const block = 512;
 const limit = 64 * 1024 * 1024;
-const safePath = path => path.length <= 100 && path.split("/").every(segment =>
+const portableSegment = segment =>
   /^[a-zA-Z0-9_.-]+$/.test(segment) && !segment.endsWith(".") &&
-  !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment));
+  !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(segment);
+const safePath = path => path.length <= 100 && path.split("/").every(portableSegment);
 
 function octal(header, offset, width, value) {
   const digits = value.toString(8).padStart(width - 1, "0");
@@ -15,10 +16,43 @@ function octal(header, offset, width, value) {
   header.write(digits, offset, width - 1, "ascii");
 }
 
-function header(name, size) {
+const record = value => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function binTargets(bin, name) {
+  const targets = new Set();
+  if (bin === undefined) return targets;
+  const commands = typeof bin === "string" ? { [name.split("/").at(-1)]: bin } : bin;
+  if (!record(commands) || Object.keys(commands).length === 0) throw new Error("bin must be a path or a non-empty command map");
+  function add(entry, platform) {
+    if (typeof entry !== "string" || !entry.startsWith("./") ||
+        !safePath(entry.slice(2)) || entry === "./paperclip.json") {
+      throw new Error("invalid bin entry point: " + entry);
+    }
+    if (platform === "win32" && !/\.(?:exe|cmd|bat)$/.test(entry)) {
+      throw new Error("Windows bin entry point must end in .exe, .cmd or .bat: " + entry);
+    }
+    targets.add(entry.slice(2));
+  }
+  for (const [command, entry] of Object.entries(commands)) {
+    if (command.length > 120 || !/^[a-z0-9][a-z0-9_-]*$/.test(command) || !portableSegment(command)) {
+      throw new Error("invalid bin command: " + command);
+    }
+    if (typeof entry === "string") add(entry);
+    else {
+      if (!record(entry) || Object.keys(entry).length === 0) throw new Error("invalid bin targets for " + command);
+      for (const [platform, target] of Object.entries(entry)) {
+        if (platform !== "linux" && platform !== "win32") throw new Error("unsupported bin platform: " + platform);
+        add(target, platform);
+      }
+    }
+  }
+  return targets;
+}
+
+function header(name, size, executable) {
   const bytes = Buffer.alloc(block);
   bytes.write(name, 0, 100, "ascii");
-  octal(bytes, 100, 8, 0o644);
+  octal(bytes, 100, 8, executable ? 0o755 : 0o644);
   octal(bytes, 108, 8, 0);
   octal(bytes, 116, 8, 0);
   octal(bytes, 124, 12, size);
@@ -31,11 +65,11 @@ function header(name, size) {
   return bytes;
 }
 
-async function makeArchive(source, entries, manifestData) {
+async function makeArchive(source, entries, manifestData, targets) {
   const chunks = [];
   const paths = new Map();
   let length = 2 * block;
-  function add(name, data) {
+  function add(name, data, executable = false) {
     const folded = name.toLowerCase();
     if (paths.has(folded)) {
       if (paths.get(folded) !== name) throw new Error("case-insensitive path collision: " + name);
@@ -46,7 +80,7 @@ async function makeArchive(source, entries, manifestData) {
     length += block + data.length + padding;
     if (length > limit) throw new Error("package is larger than 64 MiB");
     paths.set(folded, name);
-    chunks.push(header(name, data.length), data, Buffer.alloc(padding));
+    chunks.push(header(name, data.length, executable), data, Buffer.alloc(padding));
   }
   async function visit(name) {
     if (!safePath(name)) throw new Error("invalid portable package path: " + name);
@@ -61,7 +95,9 @@ async function makeArchive(source, entries, manifestData) {
       if (index + 1 !== components.length) continue;
       if (info.isDirectory()) {
         for (const child of (await readdir(current)).sort()) await visit(name + "/" + child);
-      } else if (info.isFile() && info.size <= limit) add(name, await readFile(current));
+      } else if (info.isFile() && info.size <= limit) {
+        add(name, await readFile(current), targets.has(name) || (info.mode & 0o111) !== 0);
+      }
       else throw new Error("unsupported package file: " + name);
     }
   }
@@ -74,18 +110,24 @@ async function makeArchive(source, entries, manifestData) {
 export async function publish(source, root = dataRoot) {
   const data = await readFile(join(source, "paperclip.json"));
   const manifest = JSON.parse(data);
-  const { name, version, files, main, exports: exported = {} } = manifest;
+  const { name, version, files, main, exports: exported = {}, bin } = manifest;
   if (manifest.manifestVersion !== 1 || !validName(name) || !validVersion(version)) throw new Error("invalid package identity");
   if (!Array.isArray(files) || files.some(entry => typeof entry !== "string")) {
     throw new Error("paperclip.json must contain a files allowlist");
   }
+  if (!record(exported)) throw new Error("exports must be an object");
+  const targets = binTargets(bin, name);
   const normalized = Buffer.from(JSON.stringify(manifest));
-  const archive = await makeArchive(source, files, normalized);
-  for (const entry of [main, ...Object.values(exported)]) {
+  const archive = await makeArchive(source, files, normalized, targets);
+  const modules = main === undefined && targets.size > 0 ? Object.values(exported) : [main, ...Object.values(exported)];
+  for (const entry of modules) {
     if (typeof entry !== "string" || !entry.startsWith("./") ||
         archive.paths.get(entry.slice(2).toLowerCase()) !== entry.slice(2) || !entry.endsWith(".paper")) {
       throw new Error("entry point absent from package: " + entry);
     }
+  }
+  for (const entry of targets) {
+    if (archive.paths.get(entry.toLowerCase()) !== entry) throw new Error("bin entry point absent from package: " + entry);
   }
 
   await mkdir(packageDir(root, name, ""), { recursive: true });
