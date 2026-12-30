@@ -93,10 +93,14 @@ export async function publish(source, root = dataRoot) {
   try {
     await writeFile(join(staging, "paperclip.json"), normalized);
     await writeFile(join(staging, "package.tar"), archive.data);
+    const destination = packageDir(root, name, version);
     try {
-      await rename(staging, packageDir(root, name, version));
+      await rename(staging, destination);
     } catch (error) {
-      if (["EEXIST", "ENOTEMPTY"].includes(error.code)) throw new Error(name + "@" + version + " already exists");
+      if (["EEXIST", "ENOTEMPTY"].includes(error.code) ||
+          (error.code === "EPERM" && await lstat(destination).then(info => info.isDirectory(), () => false))) {
+        throw new Error(name + "@" + version + " already exists");
+      }
       throw error;
     }
   } finally {

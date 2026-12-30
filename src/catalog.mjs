@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import semver from "semver";
 
@@ -33,23 +33,17 @@ export async function metadata(root, name, version) {
   const directory = packageDir(root, name, version);
   const manifest = JSON.parse(await readFile(join(directory, "paperclip.json"), "utf8"));
   const file = join(directory, "package.tar");
-  const { size } = await stat(file);
-  return { manifest, file, size };
+  const { size, mtime } = await stat(file);
+  return { manifest, file, size, publishedAt: mtime.toISOString() };
 }
 
-export async function catalog(root) {
-  await mkdir(root, { recursive: true });
-  const result = [];
-  for (const directory of (await directories(root)).sort()) {
+export async function packageNames(root) {
+  const names = [];
+  for (const directory of await directories(root)) {
     // Publisher uses a canonical URI component for each package directory.
     let name;
     try { name = decodeURIComponent(directory); } catch { continue; }
-    if (!validName(name) || key(name) !== directory) continue;
-    const versions = await releases(root, name);
-    if (!versions.length) continue;
-    const version = selectVersion(versions, "latest");
-    const { manifest } = await metadata(root, name, version);
-    result.push({ name, version, description: manifest.description ?? "", versions });
+    if (validName(name) && key(name) === directory) names.push(name);
   }
-  return result;
+  return names.sort();
 }

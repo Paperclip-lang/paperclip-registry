@@ -28,7 +28,9 @@ test("publishes immutable scoped packages, resolves ranges, and streams USTAR", 
     await publish(source, data);
   }
   await assert.rejects(publish(source, data), /already exists/);
-  await symlink(join(source, "paperclip.json"), join(source, "src", "link"));
+  const link = join(source, "src", "link");
+  if (process.platform === "win32") await symlink(source, link, "junction");
+  else await symlink(join(source, "paperclip.json"), link);
   await writeFile(join(source, "paperclip.json"), JSON.stringify({ ...manifest, version: "2.0.0" }));
   await assert.rejects(publish(source, data), /symbolic links/);
 
