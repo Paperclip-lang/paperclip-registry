@@ -73,7 +73,7 @@ test("publishes bin-only packages and gives declared commands executable TAR mod
     return publish(source, data);
   };
   await assert.rejects(publishBin({ "../tool": "./bin/tool" }), /invalid bin command/);
-  await assert.rejects(publishBin({ tool: { darwin: "./bin/tool" } }), /unsupported bin platform/);
+  await assert.rejects(publishBin({ tool: { freebsd: "./bin/tool" } }), /unsupported bin platform/);
   await assert.rejects(publishBin({ tool: { win32: "./bin/tool" } }), /Windows bin entry point/);
   await assert.rejects(publishBin({ tool: "./bin/../tool" }), /invalid bin entry point/);
   await assert.rejects(publishBin("./bin/missing"), /bin entry point absent/);
