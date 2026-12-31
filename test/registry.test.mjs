@@ -77,7 +77,7 @@ test("publishes bin-only packages and gives declared commands executable TAR mod
   await assert.rejects(publishBin({ tool: { win32: "./bin/tool" } }), /Windows bin entry point/);
   await assert.rejects(publishBin({ tool: "./bin/../tool" }), /invalid bin entry point/);
   await assert.rejects(publishBin("./bin/missing"), /bin entry point absent/);
-  await publishBin({ tool: { linux: "./bin/tool", win32: "./bin/tool.exe" } });
+  await publishBin({ tool: { linux: "./bin/tool", win32: "./bin/tool.exe", darwin: "./bin/tool" } });
   const archive = await readFile(join(data, encodeURIComponent(manifest.name), manifest.version, "package.tar"));
   for (const [offset, name] of [[1024, "bin/tool"], [2048, "bin/tool.exe"]]) {
     assert.equal(archive.toString("ascii", offset, offset + name.length + 1), name + "\0");

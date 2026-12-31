@@ -44,7 +44,9 @@ function binTargets(bin, name) {
     else {
       if (!record(entry) || Object.keys(entry).length === 0) throw new Error("invalid bin targets for " + command);
       for (const [platform, target] of Object.entries(entry)) {
-        if (platform !== "linux" && platform !== "win32") throw new Error("unsupported bin platform: " + platform);
+        if (platform !== "linux" && platform !== "win32" && platform !== "darwin") {
+          throw new Error("unsupported bin platform: " + platform);
+        }
         add(target, platform);
       }
     }

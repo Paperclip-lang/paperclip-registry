@@ -61,7 +61,7 @@ Paperclip also supports `paperclip publish [directory]` with the same environmen
 
 If nginx proxies the publishing endpoint, set `client_max_body_size 64m` on each proxy hop and keep package download caches disabled for deletable packages.
 
-The optional `bin` field exposes global commands to Paperclip. A string names the command after the unscoped part of the package name. An object maps command names to a shared `./path` or to an object with `linux` and/or `win32` paths. Every declared target must be included in `files`. A package with `bin` can omit `main`. The archive marks command targets and executable source files as executable.
+The optional `bin` field exposes global commands to Paperclip. A string names the command after the unscoped part of the package name. An object maps command names to a shared `./path` or to an object with `linux`, `win32` or `darwin` paths. Every declared target must be included in `files`. A package with `bin` can omit `main`. The archive marks command targets and executable source files as executable.
 
 ## License
 
